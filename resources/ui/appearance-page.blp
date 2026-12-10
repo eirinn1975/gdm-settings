@@ -43,7 +43,7 @@ Box content_box {
 
     Adw.ComboRow background_type_comborow {
       title: _("Type");
-      model: StringList { strings [_("Default"), _("Image"), _("Color")] };
+      model: StringList { strings [_("Default"), _("Image"), _("Color"), _("Gradient")] };
     }
 
     Adw.ActionRow background_image_actionrow {
@@ -53,8 +53,33 @@ Box content_box {
 
     Adw.ComboRow bg_img_adj_comborow {
       title: _("Image Adjustment");
-      model: StringList { strings [_("Fit To Screen"), _("Repeat")] };
+      model: StringList { strings [_("Fit To Screen"), _("Fit Inside Screen"), _("Center"), _("Repeat")] };
       visible: bind background_image_actionrow.visible;
+    }
+
+    Adw.SpinRow background_blur_spinrow {
+      title: _("Blur");
+      subtitle: _("Blur radius in pixels (0 = no blur)");
+      visible: bind background_image_actionrow.visible;
+      adjustment: Adjustment {
+        lower: 0;
+        upper: 100;
+        step-increment: 1;
+        page-increment: 10;
+      };
+    }
+
+    Adw.SpinRow background_brightness_spinrow {
+      title: _("Brightness");
+      subtitle: _("0 = black, 1 = unchanged");
+      visible: bind background_image_actionrow.visible;
+      digits: 2;
+      adjustment: Adjustment {
+        lower: 0;
+        upper: 1;
+        step-increment: 0.05;
+        page-increment: 0.25;
+      };
     }
 
     Adw.ActionRow background_color_actionrow {
@@ -68,6 +93,25 @@ Box content_box {
           with-alpha: false;
         };
       }
+    }
+
+    Adw.ActionRow background_color_2_actionrow {
+      title: _("End Color");
+      subtitle: _("The color the gradient ends with");
+      activatable-widget: background_color_2_button;
+
+      ColorDialogButton background_color_2_button {
+        valign: center;
+        dialog: ColorDialog {
+          with-alpha: false;
+        };
+      }
+    }
+
+    Adw.ComboRow gradient_direction_comborow {
+      title: _("Gradient Direction");
+      model: StringList { strings [_("Top to Bottom"), _("Left to Right")] };
+      visible: bind background_color_2_actionrow.visible;
     }
   }
 }

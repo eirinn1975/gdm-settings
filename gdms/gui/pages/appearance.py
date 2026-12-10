@@ -6,7 +6,7 @@ from gi.repository import GObject
 from gdms.enums import BackgroundType
 from gdms.utils import GProperty
 from gdms.themes import shell_themes, icon_themes, cursor_themes
-from gdms.settings import appearance_settings
+from gdms.settings import appearance_settings, has_ubuntu_login_screen_background
 from gdms.gui.widgets import ImageChooserButton
 
 from .common import PageContent
@@ -36,6 +36,16 @@ class AppearancePageContent (PageContent):
         self.background_image_actionrow = self.builder.get_object('background_image_actionrow')
         self.background_color_actionrow = self.builder.get_object('background_color_actionrow')
         self.background_color_button = self.builder.get_object('background_color_button')
+        self.background_color_2_actionrow = self.builder.get_object('background_color_2_actionrow')
+        self.background_color_2_button = self.builder.get_object('background_color_2_button')
+        self.gradient_direction_comborow = self.builder.get_object('gradient_direction_comborow')
+        self.background_blur_spinrow = self.builder.get_object('background_blur_spinrow')
+        self.background_brightness_spinrow = self.builder.get_object('background_brightness_spinrow')
+
+        # The shell theme can only be changed by modifying the theme GResource,
+        # which the login screen doesn't load on Ubuntu (it uses Yaru's).
+        if has_ubuntu_login_screen_background():
+            self.shell_theme_comborow.set_visible(False)
 
         # Add background image button
         self.background_image_button = ImageChooserButton(valign='center')
@@ -50,15 +60,19 @@ class AppearancePageContent (PageContent):
 
     def on_background_type_changed (self, comborow, prop):
         background_type = BackgroundType(comborow.get_selected())
-        if background_type is BackgroundType.image:
-            self.background_image_actionrow.set_visible(True)
-            self.background_color_actionrow.set_visible(False)
-        elif background_type is BackgroundType.color:
-            self.background_image_actionrow.set_visible(False)
-            self.background_color_actionrow.set_visible(True)
+        is_gradient = background_type is BackgroundType.gradient
+
+        self.background_image_actionrow.set_visible(background_type is BackgroundType.image)
+        self.background_color_actionrow.set_visible(
+            background_type is BackgroundType.color or is_gradient)
+        self.background_color_2_actionrow.set_visible(is_gradient)
+
+        if is_gradient:
+            self.background_color_actionrow.set_title(_('Start Color'))
+            self.background_color_actionrow.set_subtitle(_('The color the gradient starts with'))
         else:
-            self.background_image_actionrow.set_visible(False)
-            self.background_color_actionrow.set_visible(False)
+            self.background_color_actionrow.set_title(_('Color'))
+            self.background_color_actionrow.set_subtitle(_('The color to use as background'))
 
 
     def load_theme_lists(self):
@@ -82,9 +96,14 @@ class AppearancePageContent (PageContent):
         appearance_settings.bind_via_enum('background-type', self.background_type_comborow,
                                           'selected', BackgroundType)
         appearance_settings.bind_via_list('bg-adjustment', self.bg_img_adj_comborow, 'selected',
-                                          ['zoom', 'repeat'])
+                                          ['zoom', 'fit', 'center', 'repeat'])
         appearance_settings.bind('background-image', self.background_image_button, 'filename')
+        appearance_settings.bind('background-blur', self.background_blur_spinrow, 'value')
+        appearance_settings.bind('background-brightness', self.background_brightness_spinrow, 'value')
         appearance_settings.bind_to_colorbutton('background-color', self.background_color_button)
+        appearance_settings.bind_to_colorbutton('background-color-2', self.background_color_2_button)
+        appearance_settings.bind_via_list('gradient-direction', self.gradient_direction_comborow,
+                                          'selected', ['vertical', 'horizontal'])
 
 
 class AccentButton (Gtk.ToggleButton):

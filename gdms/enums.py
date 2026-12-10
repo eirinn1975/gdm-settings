@@ -13,3 +13,4 @@ class BackgroundType (Enum):
     default = 0
     image   = 1
     color   = 2
+    gradient = 3

@@ -17,6 +17,7 @@ configure_file(
 install_data(files(
     '__init__.py',
     '__main__.py',
+    'background.py',
     'cmd.py',
     'debug_info.py',
     'enums.py',
