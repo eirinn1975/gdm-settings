@@ -1,0 +1,92 @@
+name: Release
+
+# Pushing a tag like 'v5.0-fork1' builds the Flatpak bundle and the Debian
+# package, and publishes them as a GitHub release of this repository.
+# 'Run workflow' on the Actions tab builds both without publishing anything.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  APP_ID: io.github.realmazharhussain.GdmSettings
+
+jobs:
+  flatpak:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install flatpak-builder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+      - name: Build
+        run: |
+          flatpak-builder --user --install-deps-from=flathub --force-clean \
+            --disable-rofiles-fuse --repo=repo build-dir "$APP_ID.yaml"
+          flatpak build-bundle \
+            --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+            repo gdm-settings.flatpak "$APP_ID"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flatpak
+          path: gdm-settings.flatpak
+          if-no-files-found: error
+
+  deb:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends dpkg-dev
+          apt-get build-dep -y --no-install-recommends ./
+
+      - name: Build
+        run: |
+          dpkg-buildpackage --build=binary --no-sign
+          mkdir dist
+          mv ../gdm-settings_*_all.deb dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: dist/*.deb
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [flatpak, deb]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "GDM Settings $GITHUB_REF_NAME" \
+            --notes "Fork of GDM Settings for Ubuntu 26.04+ (GNOME 50/51).
+
+          Install one of:
+          - Debian/Ubuntu: \`sudo apt install ./gdm-settings_*_all.deb\`
+          - Flatpak: \`flatpak install --user gdm-settings.flatpak\`
+
+          Remove the official GDM Settings first: both use the same app ID."
