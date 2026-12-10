@@ -7,9 +7,11 @@
 <div align="center">
   <p><strong>A settings app for GNOME's Login/Display Manager, GDM.</strong></p>
   <p>It is written in Python and uses LibAdwaita for graphical interface.</p>
+  <br>
+  <p>This version works with Gnome 50 and 51, and was obtained with help of AI tools.</p>
 </div>
 
-<br>
+
 
 
 
