@@ -45,6 +45,7 @@
 	     <choice value="default"/>
 	     <choice value="image"/>
 	     <choice value="color"/>
+	     <choice value="gradient"/>
 	   </choices>
 	 </key>
 
@@ -65,7 +66,47 @@
 	   </description>
 	   <choices>
 	     <choice value="zoom"/>
+	     <choice value="fit"/>
+	     <choice value="center"/>
 	     <choice value="repeat"/>
+	   </choices>
+	 </key>
+
+	 <key name="background-blur" type="i">
+	   <range min="0" max="100"/>
+	   <default>0</default>
+	   <summary>Background Blur</summary>
+	   <description>
+	     Blur radius (in pixels) applied to the background image. 0 means no blur.
+	   </description>
+	 </key>
+
+	 <key name="background-brightness" type="d">
+	   <range min="0.0" max="1.0"/>
+	   <default>1.0</default>
+	   <summary>Background Brightness</summary>
+	   <description>
+	     Brightness of the background image, from 0 (black) to 1 (unchanged).
+	   </description>
+	 </key>
+
+	 <key name="background-color-2" type="s">
+	   <default>"rgb(0,0,0)"</default>
+	   <summary>Background Gradient End Color</summary>
+	   <description>
+	     The second color of a gradient background
+	   </description>
+	 </key>
+
+	 <key name="gradient-direction" type="s">
+	   <default>"vertical"</default>
+	   <summary>Background Gradient Direction</summary>
+	   <description>
+	     Direction of a gradient background
+	   </description>
+	   <choices>
+	     <choice value="vertical"/>
+	     <choice value="horizontal"/>
 	   </choices>
 	 </key>
 

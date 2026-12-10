@@ -1,0 +1,12 @@
+gdm-settings (5.0+fork1) resolute; urgency=medium
+
+  * Support Ubuntu 26.04+ (GNOME 50/51): set the login screen background
+    through the com.ubuntu.login-screen settings.
+  * Add background blur, brightness and gradient options.
+  * Hide options that can't work on Ubuntu (shell theme, top bar tweaks,
+    enlarged welcome message).
+  * Don't delete other programs' files in /etc/dconf/db/gdm.d, and keep
+    the existing GDM dconf profile.
+  * Flatpak: use the GNOME 51 runtime.
+
+ -- Maximiliano Morsia <eirinn1975@gmail.com>  Thu, 10 Dec 2026 15:10:51 +0200

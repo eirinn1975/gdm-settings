@@ -9,3 +9,12 @@
 __pycache__/
 *.py[cod]
 *$py.class
+
+# Debian package build output
+/obj-*/
+/debian/.debhelper/
+/debian/gdm-settings/
+/debian/files
+/debian/*.substvars
+/debian/*.debhelper.log
+/debian/debhelper-build-stamp

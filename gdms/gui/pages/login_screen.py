@@ -1,6 +1,6 @@
 from gi.repository import Gtk
 
-from gdms.settings import login_screen_settings
+from gdms.settings import login_screen_settings, has_ubuntu_login_screen_background
 from gdms.gui.widgets import ImageChooserButton
 
 from .common import PageContent
@@ -28,6 +28,11 @@ class LoginScreenPageContent (PageContent):
         self.enlarge_welcome_message_row = self.builder.get_object('enlarge_welcome_message_row')
         self.logo_actionrow = self.builder.get_object('logo_actionrow')
         self.logo_switch = self.builder.get_object('logo_switch')
+
+        # Enlarging is done with CSS in the theme GResource, which the login
+        # screen doesn't load on Ubuntu
+        if has_ubuntu_login_screen_background():
+            self.enlarge_welcome_message_row.set_visible(False)
 
         # Add logo button
         self.logo_button = ImageChooserButton(valign='center')

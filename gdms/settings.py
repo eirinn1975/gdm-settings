@@ -1,17 +1,20 @@
 import os
 import re
+import shlex
 import shutil
 import logging
+import functools
 import sys
 from math import trunc
 from configparser import ConfigParser, ParsingError
 from gettext import gettext as _, pgettext as C_
 
-from gi.repository import Gio
+from gi.repository import Gio, GLib
 
 from gdms import APP_ID
 from gdms import env
 from gdms import gresource
+from gdms import background
 from gdms.cmd import Command, CommandList
 from gdms.enums import PackageType, BackgroundType
 from gdms.utils import GSettings
@@ -81,6 +84,196 @@ def _get_gnome_major_version() -> int | None:
 def _is_gnome_49_or_newer() -> bool:
     gnome_major_version = _get_gnome_major_version()
     return gnome_major_version is not None and gnome_major_version >= 49
+
+
+UBUNTU_LOGIN_SCREEN_SCHEMA = 'com.ubuntu.login-screen'
+UBUNTU_BACKGROUND_DIR = '/usr/local/share/backgrounds/gdm-settings'
+
+GDM_CONF_DIR = '/etc/dconf/db/gdm.d'
+GDM_CONF_FILE = os.path.join(GDM_CONF_DIR, '95-gdm-settings')
+GDM_PROFILE_FILE = '/etc/dconf/profile/gdm'
+GDM_VENDOR_PROFILE_FILE = '/usr/share/dconf/profile/gdm'
+
+
+@functools.cache
+def has_ubuntu_login_screen_background() -> bool:
+    '''
+    Whether the host GNOME Shell reads the login screen background from
+    Ubuntu's 'com.ubuntu.login-screen' GSettings schema.
+
+    When it does, the background is set through dconf and the shell theme
+    GResource file does not need to be modified.
+    '''
+
+    command = Command('gsettings', 'list-keys', UBUNTU_LOGIN_SCREEN_SCHEMA)
+
+    try:
+        proc = command.run(capture_output=True, text=True)
+    except FileNotFoundError:
+        return False
+
+    return proc.returncode == 0 and 'background-picture-uri' in proc.stdout.split()
+
+
+def _safe_color(settings: GSettings, key: str) -> str:
+    '''
+    Get a color setting normalized to 'rgb(r,g,b)'.
+
+    The value is written into dconf keyfiles and CSS as root, so anything that
+    isn't a valid color must not pass through: it could inject other keys.
+    The alpha channel is dropped too: GNOME Shell on Ubuntu ignores a
+    'background-color' value that contains 'rgba'.
+    '''
+
+    value = settings[key]
+    try:
+        red, green, blue = background.parse_color(value)
+    except ValueError:
+        logger.warning("Ignoring invalid color %r for '%s'", value, key)
+        settings.reset(key)
+        red, green, blue = background.parse_color(settings[key])
+    return f'rgb({red},{green},{blue})'
+
+
+def _safe_image_extension(path: str) -> str:
+    '''
+    Get the file name extension of an image, if it only has safe characters
+    (it ends up in a file name, a URI in a dconf keyfile and CSS).
+    '''
+
+    extension = os.path.splitext(path)[1].lower()
+    return extension if re.fullmatch(r'\.[a-z0-9]{1,8}', extension) else ''
+
+
+def _prepare_background_image() -> str | None:
+    '''
+    Get the path of the image to show as the login screen background, after
+    applying blur and brightness, or generating a gradient. None if the
+    background is not an image.
+    '''
+
+    background_type = BackgroundType[appearance_settings['background-type']]
+
+    if background_type is BackgroundType.image:
+        image = appearance_settings['background-image']
+        if not image:
+            return None
+        if not os.path.isfile(image):
+            raise gresource.BackgroundImageNotFoundError(2, 'No such file', image)
+
+        blur = appearance_settings['background-blur']
+        brightness = appearance_settings['background-brightness']
+        if not background.needs_processing(blur, brightness):
+            return image
+
+        processed = os.path.join(env.TEMP_DIR, 'background-processed.jpg')
+        background.process_image(image, blur, brightness, processed)
+        return processed
+
+    if background_type is BackgroundType.gradient:
+        gradient = os.path.join(env.TEMP_DIR, 'background-gradient.png')
+        background.make_gradient(_safe_color(appearance_settings, 'background-color'),
+                                 _safe_color(appearance_settings, 'background-color-2'),
+                                 appearance_settings['gradient-direction'],
+                                 gradient)
+        return gradient
+
+    return None
+
+
+def _get_ubuntu_background_conf() -> str:
+    '''
+    Get the dconf keyfile section for the login screen background on Ubuntu,
+    and queue the commands that install the background image (if any).
+    '''
+
+    background_type = BackgroundType[appearance_settings['background-type']]
+    adjustment_strat = appearance_settings['bg-adjustment']
+
+    picture_uri = ''
+    color = ''
+    size = 'default'
+    repeat = 'default'
+
+    # Remove the image installed by a previous run (if any)
+    _commands.add(f"rm -rf {shlex.quote(UBUNTU_BACKGROUND_DIR)}")
+
+    if image := _prepare_background_image():
+        # The greeter runs as a system user that can't read the user's home
+        # directory, so the image is copied to a system directory.
+        extension = _safe_image_extension(image)
+        installed_image = os.path.join(UBUNTU_BACKGROUND_DIR, 'background' + extension)
+        temp_image = os.path.join(env.TEMP_DIR, 'background.temp')
+        shutil.copy(image, temp_image)
+        _commands.add(f"install -Dm644 {shlex.quote(temp_image)} -T {shlex.quote(installed_image)}")
+
+        picture_uri = GLib.filename_to_uri(installed_image, None)
+
+        if background_type is BackgroundType.gradient or adjustment_strat == 'zoom':
+            size, repeat = 'cover', 'no-repeat'
+        elif adjustment_strat == 'fit':
+            size, repeat = 'contain', 'no-repeat'
+        elif adjustment_strat == 'center':
+            size, repeat = 'auto', 'no-repeat'
+        else: # adjustment_strat == 'repeat'
+            size, repeat = 'auto', 'repeat'
+
+    elif background_type is BackgroundType.color:
+        color = _safe_color(appearance_settings, 'background-color')
+
+    conf  =  "#----------- Background (Ubuntu) ------------\n"
+    conf += f"[{UBUNTU_LOGIN_SCREEN_SCHEMA.replace('.', '/')}]\n"
+    conf +=  "#--------------------------------------------\n"
+    conf += f"background-picture-uri='{picture_uri}'\n"
+    conf += f"background-color='{color}'\n"
+    conf += f"background-size='{size}'\n"
+    conf += f"background-repeat='{repeat}'\n"
+    conf +=  "\n"
+
+    return conf
+
+
+def _get_gdm_profile_contents() -> str | None:
+    '''
+    Get the contents to write to the GDM dconf profile, or None if the profile
+    already makes GDM read our settings and must be left alone.
+
+    The profile is never written from scratch when one exists: other tools
+    and the distribution configure it too. We only add
+    the 'system-db:gdm' line that makes GDM read '/etc/dconf/db/gdm.d'.
+    '''
+
+    base = None
+    profile_exists = False
+
+    for path in GDM_PROFILE_FILE, GDM_VENDOR_PROFILE_FILE:
+        if os.path.isfile(env.HOST_ROOT + path):
+            with open(env.HOST_ROOT + path) as profile:
+                base = profile.read()
+            profile_exists = path == GDM_PROFILE_FILE
+            break
+
+    if base is None:
+        # Neither an admin nor a vendor profile: use GDM's traditional one
+        return ("user-db:user\n"
+                "system-db:gdm\n"
+                "file-db:/usr/share/gdm/greeter-dconf-defaults\n")
+
+    lines = base.splitlines()
+
+    if any(line.strip() == 'system-db:gdm' for line in lines):
+        # A vendor profile that already has it needs no admin copy
+        return None
+
+    # Insert after the last 'user-db:' line, so that the order of databases
+    # (user > system > file defaults) is kept
+    insert_at = 0
+    for index, line in enumerate(lines):
+        if line.strip().startswith('user-db:'):
+            insert_at = index + 1
+    lines.insert(insert_at, 'system-db:gdm')
+
+    return '\n'.join(lines) + '\n'
 
 
 def init():
@@ -289,13 +482,29 @@ def get_css() -> str:
         if adjustment_strat == 'zoom':
             css += "  background-position: center;\n"
             css += "  background-size: cover;\n"
+        elif adjustment_strat == 'fit':
+            css += "  background-position: center;\n"
+            css += "  background-size: contain;\n"
+            css += "  background-repeat: no-repeat;\n"
+        elif adjustment_strat == 'center':
+            css += "  background-position: center;\n"
+            css += "  background-size: auto;\n"
+            css += "  background-repeat: no-repeat;\n"
         else: # adjustment_strat == 'repeat':
             css += "  background-position: 0 0;\n"
             css += "  background-size: contain;\n"
             css += "  background-repeat: repeat;\n"
         css += "}\n"
+    elif background_type is BackgroundType.gradient:
+        css += "\n"
+        css += ".login-dialog { background: transparent; }\n"
+        css += "#lockDialogGroup {\n"
+        css += f"  background-gradient-direction: {appearance_settings['gradient-direction']};\n"
+        css += f"  background-gradient-start: {_safe_color(appearance_settings, 'background-color')};\n"
+        css += f"  background-gradient-end: {_safe_color(appearance_settings, 'background-color-2')};\n"
+        css += "}\n"
     elif background_type is BackgroundType.color:
-        background_color = appearance_settings['background-color']
+        background_color = _safe_color(appearance_settings, 'background-color')
         css += "\n"
         css += ".login-dialog { background: transparent; }\n"
         css += "#lockDialogGroup { background-color: " + background_color + "; }\n"
@@ -398,7 +607,8 @@ def _gresource_apply():
     background_type = BackgroundType[appearance_settings['background-type']]
     background_image = None
     if background_type is BackgroundType.image:
-        background_image = appearance_settings['background-image']
+        # Gradients are drawn with CSS here, so only images need a file
+        background_image = _prepare_background_image()
 
     compiled_file = gresource.compile(shelldir,
           additional_css=get_css(),
@@ -427,18 +637,13 @@ def _gresource_apply():
 def _dconf_apply():
     ''' Apply settings that are applied through 'dconf' '''
 
-    gdm_conf_dir = "/etc/dconf/db/gdm.d"
-    gdm_profile_dir = "/etc/dconf/profile"
-    gdm_profile_path = f"{gdm_profile_dir}/gdm"
-
+    gdm_profile_contents = _get_gdm_profile_contents()
     temp_profile_path = f"{env.TEMP_DIR}/gdm-profile"
-    with open(temp_profile_path, "w+") as temp_profile_file:
-        gdm_profile_contents  = "user-db:user\n"
-        gdm_profile_contents += "system-db:gdm\n"
-        gdm_profile_contents += "file-db:/usr/share/gdm/greeter-dconf-defaults\n"
-        temp_profile_file.write(gdm_profile_contents)
+    if gdm_profile_contents is not None:
+        with open(temp_profile_path, "w+") as temp_profile_file:
+            temp_profile_file.write(gdm_profile_contents)
 
-    temp_conf_path = f"{env.TEMP_DIR}/95-gdm-settings"
+    temp_conf_path = f"{env.TEMP_DIR}/{os.path.basename(GDM_CONF_FILE)}"
     with open(temp_conf_path, "w+") as temp_conf_file:
 
         font = font_settings['font']
@@ -583,7 +788,10 @@ def _dconf_apply():
         logo = '/etc/gdm-logo' if enable_logo else ''
         logo_file = login_screen_settings['logo'].removeprefix(env.HOST_ROOT)
         enable_welcome_message = str(login_screen_settings['enable-welcome-message']).lower()
-        welcome_message = login_screen_settings['welcome-message'].replace("'", r"\'")
+        # Escaped for a GVariant string in a dconf keyfile: backslashes first, and
+        # line breaks too, so that the text can't end the value and add other keys
+        welcome_message = (login_screen_settings['welcome-message']
+                           .replace('\\', '\\\\').replace("'", "\\'").replace('\n', '\\n'))
         disable_restart_buttons = str(login_screen_settings['disable-restart-buttons']).lower()
         disable_user_list = str(login_screen_settings['disable-user-list']).lower()
         enable_fingerprint_authentication = (
@@ -601,7 +809,11 @@ def _dconf_apply():
         gdm_conf_contents += (
             f"enable-fingerprint-authentication={enable_fingerprint_authentication}\n"
         )
-        
+        gdm_conf_contents +=  "\n"
+
+        if has_ubuntu_login_screen_background():
+            gdm_conf_contents += _get_ubuntu_background_conf()
+
         temp_conf_file.write(gdm_conf_contents)
 
     if enable_logo and logo_file:
@@ -612,19 +824,24 @@ def _dconf_apply():
         shutil.copy(logo_file, logo_temp)
         _commands.add(f"install -m644 '{logo_temp}' -T '{logo}'")
 
-    overriding_files = get_overriding_files()
-    if overriding_files:
-        _commands.add('rm', *overriding_files)
+    # Files of other tools that sort after ours are kept:
+    # we only warn about the keys they override.
+    for path, section, key in get_overriding_keys(temp_conf_path):
+        logger.warning("%s overrides [%s] %s set by GDM Settings", path, section, key)
 
-    _commands.add(f"install -Dm644 '{temp_conf_path}' -t '{gdm_conf_dir}'")
-    _commands.add(f"install -Dm644 '{temp_profile_path}' -T '{gdm_profile_path}'")
+    _commands.add(f"install -Dm644 '{temp_conf_path}' -t '{GDM_CONF_DIR}'")
+    if gdm_profile_contents is not None:
+        _commands.add(f"install -Dm644 '{temp_profile_path}' -T '{GDM_PROFILE_FILE}'")
     _commands.add("dconf update")
 
 
 def apply() -> bool:
     ''' Apply all settings '''
 
-    _gresource_apply()
+    # On Ubuntu the greeter loads the Yaru theme GResource, not the one we would
+    # patch, and the background is configurable through dconf instead.
+    if not has_ubuntu_login_screen_background():
+        _gresource_apply()
     _dconf_apply()
 
     result = _commands.run()
@@ -665,15 +882,16 @@ def apply_user_display_settings() -> bool:
     shutil.copyfile(user_monitors_xml, temp_monitors_xml)
     os.chmod(temp_monitors_xml, 0o644)
 
-    _commands.add(['machinectl', 'shell', f'{gresource.GdmUsername}@', '/usr/bin/env',
-                     'gsettings', 'set', 'org.gnome.mutter', 'experimental-features',
-                     '"[\'scale-monitor-framebuffer\']"',
-                     '&>/dev/null',
-                   ])
-
     if _is_gnome_49_or_newer():
+        # GDM 49+ runs the greeter as dynamically allocated users, so there is
+        # no fixed 'gdm' account to log in to (machinectl) or to own the file.
         _commands.add(['install', '-Dm644', temp_monitors_xml, '/etc/xdg/monitors.xml'])
     else:
+        _commands.add(['machinectl', 'shell', f'{gresource.GdmUsername}@', '/usr/bin/env',
+                         'gsettings', 'set', 'org.gnome.mutter', 'experimental-features',
+                         '"[\'scale-monitor-framebuffer\']"',
+                         '&>/dev/null',
+                       ])
         _commands.add(['install', '-Dm644',
                          '-o', gresource.GdmUsername,
                          temp_monitors_xml,
@@ -684,17 +902,22 @@ def apply_user_display_settings() -> bool:
 
 
 def reset() -> bool:
-    if gresource.UbuntuGdmGresourceFile:
-        _commands.add(['update-alternatives',  '--quiet',  '--remove',
-                          os.path.basename(gresource.UbuntuGdmGresourceFile),
-                          gresource.ShellGresourceFile,
-                       ])
+    if gresource.UbuntuGdmGresourceFile and gresource.ShellGresourceFile:
+        name_of_alternative = os.path.basename(gresource.UbuntuGdmGresourceFile)
+        # Only remove the alternative if it exists, otherwise 'sh -e' stops here
+        _commands.add(f"if update-alternatives --list {name_of_alternative} 2>/dev/null"
+                      f" | grep -qxF {gresource.ShellGresourceFile}; then"
+                      f" update-alternatives --quiet --remove {name_of_alternative}"
+                      f" {gresource.ShellGresourceFile}; fi")
 
-    if os.path.exists(gresource.DefaultGresourceFile):
+    if (gresource.DefaultGresourceFile
+    and os.path.exists(env.HOST_ROOT + gresource.DefaultGresourceFile)):
         _commands.add(['mv', '-f', gresource.DefaultGresourceFile, gresource.ShellGresourceFile])
 
-    _commands.add("rm -f /etc/dconf/profile/gdm")
-    _commands.add("rm -f /etc/dconf/db/gdm.d/95-gdm-settings")
+    # The dconf profile is shared with GDM itself and other tools,
+    # so it is kept. Only our own files are removed.
+    _commands.add(f"rm -f {shlex.quote(GDM_CONF_FILE)}")
+    _commands.add(f"rm -rf {shlex.quote(UBUNTU_BACKGROUND_DIR)}")
     _commands.add("dconf update")
 
     if _commands.run():
@@ -709,20 +932,46 @@ def reset() -> bool:
     return False
 
 
-def get_overriding_files():
-    gdm_conf_dir = "/etc/dconf/db/gdm.d"
-    our_config = os.path.join(gdm_conf_dir, '95-gdm-settings')
-    overriding_files = []
+def _read_keyfile(path: str) -> set[tuple[str, str]]:
+    '''Return the (section, key) pairs set in a dconf keyfile'''
 
-    if os.path.isdir (env.HOST_ROOT + gdm_conf_dir):
-        files = set()
-        for dirpath, dirnames, filenames in os.walk(env.HOST_ROOT + gdm_conf_dir):
-            for filename in filenames:
-                files.add(os.path.join(dirpath.removeprefix(env.HOST_ROOT), filename))
-        files.add(our_config)
+    parser = ConfigParser(interpolation=None, strict=False)
+    parser.optionxform = str    # keep the case of key names
+    try:
+        parser.read(path)
+    except (ParsingError, UnicodeDecodeError, OSError):
+        return set()
 
-        sorted_files = sorted (files)
-        index_of_next_file = sorted_files.index(our_config) + 1
-        overriding_files = sorted_files[index_of_next_file:]
+    return {(section, key) for section in parser.sections() for key in parser[section]}
 
-    return overriding_files
+
+def get_overriding_keys(our_conf_path: str) -> list[tuple[str, str, str]]:
+    '''
+    Find keys we set that a file read after ours in the GDM dconf directory
+    sets as well (dconf gives such files precedence).
+
+    Returns a list of (file, section, key). Unlike older versions of this app,
+    those files are not deleted: they belong to other tools.
+    '''
+
+    host_conf_dir = env.HOST_ROOT + GDM_CONF_DIR
+    if not os.path.isdir(host_conf_dir):
+        return []
+
+    our_name = os.path.basename(GDM_CONF_FILE)
+    our_keys = _read_keyfile(our_conf_path)
+
+    # 'dconf update' reads the keyfiles in the directory itself (not 'locks/')
+    # in byte order; later files win.
+    later_files = sorted(
+        filename for filename in os.listdir(host_conf_dir)
+        if filename.encode() > our_name.encode()
+        and os.path.isfile(os.path.join(host_conf_dir, filename))
+    )
+
+    overriding = []
+    for filename in later_files:
+        for section, key in sorted(our_keys & _read_keyfile(os.path.join(host_conf_dir, filename))):
+            overriding.append((os.path.join(GDM_CONF_DIR, filename), section, key))
+
+    return overriding

@@ -1,6 +1,6 @@
 from gi.repository import Gtk
 
-from gdms.settings import accessibility_settings, top_bar_settings
+from gdms.settings import accessibility_settings, top_bar_settings, has_ubuntu_login_screen_background
 
 from .common import PageContent
 
@@ -29,6 +29,11 @@ class TopBarPageContent (PageContent):
         self.show_seconds_row = self.builder.get_object('show_seconds_row')
         self.time_format_comborow = self.builder.get_object('time_format_comborow')
         self.show_battery_percentage_row = self.builder.get_object('show_battery_percentage_row')
+
+        # These tweaks are CSS in the theme GResource, which the login screen
+        # doesn't load on Ubuntu
+        if has_ubuntu_login_screen_background():
+            self.builder.get_object('tweaks_group').set_visible(False)
 
         self.bind_to_gsettings()
 

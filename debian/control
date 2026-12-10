@@ -1,0 +1,42 @@
+Source: gdm-settings
+Section: gnome
+Priority: optional
+Maintainer: Maximiliano Morsia <eirinn1975@gmail.com>
+Build-Depends: debhelper-compat (= 13),
+               meson,
+               ninja-build,
+               blueprint-compiler,
+               gettext,
+               appstream,
+               desktop-file-utils,
+               libglib2.0-dev,
+               libglib2.0-dev-bin,
+               libgtk-4-dev,
+               libadwaita-1-dev,
+               python-gi-dev,
+               python3,
+Standards-Version: 4.7.0
+Homepage: https://github.com/Eirinn75/gdm-settings
+Vcs-Git: https://github.com/Eirinn75/gdm-settings.git -b ubuntu-gnome50
+Rules-Requires-Root: no
+
+Package: gdm-settings
+Architecture: all
+Depends: ${misc:Depends},
+         python3,
+         python3-gi,
+         gir1.2-glib-2.0,
+         gir1.2-gtk-4.0,
+         gir1.2-adw-1,
+         gir1.2-gdkpixbuf-2.0,
+         libglib2.0-bin,
+         dconf-cli,
+         pkexec,
+Recommends: libglib2.0-dev-bin,
+Description: settings app for GNOME's login manager (GDM)
+ Change the look and behaviour of the GDM login screen: background image,
+ color or gradient (with blur and brightness), accent color, logo, fonts,
+ icon and cursor themes, top bar clock, welcome message, and more.
+ .
+ This fork supports Ubuntu 26.04 and later (GNOME 50/51), where the login
+ screen background is set through Ubuntu's com.ubuntu.login-screen settings.
